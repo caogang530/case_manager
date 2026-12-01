@@ -41,10 +41,35 @@ export function duplicateTree(node) {
   return { ...clone({ ...node, children: [] }), id: newId(), children: node.children.map(duplicateTree) }
 }
 
-/** Prune non-matching branches, retaining the actual node objects and their ancestry. */
-export function projectTree(root, matches = null) {
+export function resolveNodeMove(index, id, targetId, placement) {
+  const source = index.get(id)
+  const target = index.get(targetId)
+  if (!source?.parent || !target || id === targetId) return null
+
+  const parent = placement === 'inside' ? target.node : target.parent
+  if (!parent) return null
+  for (let ancestor = parent; ancestor; ancestor = index.get(ancestor.id)?.parent) {
+    if (ancestor.id === id) return null
+  }
+
+  const sourceChildren = source.parent.children.filter((node) => node.id !== id)
+  const sameParent = parent.id === source.parent.id
+  const destination = sameParent ? sourceChildren : [...parent.children]
+  const position = placement === 'inside'
+    ? destination.length
+    : destination.findIndex((node) => node.id === targetId) + (placement === 'after' ? 1 : 0)
+  if (sameParent && position === source.parent.children.findIndex((node) => node.id === id)) return null
+
+  destination.splice(position, 0, source.node)
+  const changes = new Map([[source.parent.id, sourceChildren]])
+  if (!sameParent) changes.set(parent.id, destination)
+  return { parent, position, sameParent, changes }
+}
+
+/** Retain node objects while projecting filtered or rearranged branches. */
+export function projectTree(root, matches = null, changedChildren = new Map()) {
   const visit = (node, ordinal = 0) => {
-    const children = node.children.map(visit).filter(Boolean)
+    const children = (changedChildren.get(node.id) ?? node.children).map(visit).filter(Boolean)
     return !matches || matches.has(node.id) || children.length || node === root ? { node, children, ordinal } : null
   }
   return visit(root)

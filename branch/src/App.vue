@@ -63,7 +63,7 @@
 
     <main v-if="doc" class="workspace" :class="{ 'with-inspector': inspectorOpen }" aria-label="Branch 工作区">
       <div class="canvas-pane">
-        <MapCanvas ref="map" :key="doc.id" :layout="layout" :selection="selected" :collapsed="effectiveCollapsed" :matches="matchSet" :results="doc.results"
+        <MapCanvas ref="map" :key="doc.id" :layout="layout" :selection="selected" :collapsed="effectiveCollapsed" :matches="matchSet" :results="doc.results" :preview-move="previewNodeMove"
           :current-match="currentMatch" :editing="editing" :plan="isPlan" :filtering="filtering" :total="counts.total"
           @select="selectNode" @clear="clearSelection" @select-many="selectMany" @edit="startEdit" @rename="renameNode" @edit-end="endEdit"
           @fold="toggleFold" @node-status="openStatus" @move="moveNode" @measure="updateNodeSizes" @preview="previewImage" />
@@ -128,8 +128,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, w
 import MapCanvas from './MapCanvas.vue'
 import Inspector from './Inspector.vue'
 import DocumentManager from './DocumentManager.vue'
-import { casesIn, clone, countStatuses, demoWorkspace, duplicateTree, indexTree, makeNode, newId, projectTree, statuses } from './model.js'
-import { mapLayout } from './layout.js'
+import { casesIn, clone, countStatuses, demoWorkspace, duplicateTree, indexTree, makeNode, newId, projectTree, resolveNodeMove, statuses } from './model.js'
+import { mapInsertionPreview, mapLayout } from './layout.js'
 import { readWorkspace, saveWorkspace } from './persistence.js'
 
 const workspace = ref(demoWorkspace())
@@ -446,22 +446,25 @@ function addNode(direction) {
   })
   nextTick(() => map.value?.focusNode(child.id))
 }
-function moveNode(id, parentId) {
-  const entry = treeIndex.value.get(id)
-  const target = treeIndex.value.get(parentId)
-  if (filtering.value || !entry?.parent || !target || target.node.kind === 'case' || entry.parent.id === parentId) return
-  let current = target
-  while (current) {
-    if (current.node.id === id) { notify('不能移动到自己的子节点'); return }
-    current = treeIndex.value.get(current.parent?.id)
-  }
+function previewNodeMove(id, targetId, placement) {
+  if (filtering.value) return null
+  const move = resolveNodeMove(treeIndex.value, id, targetId, placement)
+  if (!move) return null
+  const source = layout.value.entries.find((entry) => entry.node.id === id)
+  if (!source) return null
+  return mapInsertionPreview(doc.value.root, collapsed.value, nodeSizes, source, move)
+}
+
+function moveNode(id, targetId, placement) {
+  if (filtering.value) return
+  const index = treeIndex.value
+  const move = resolveNodeMove(index, id, targetId, placement)
+  if (!move) return
   edit(() => {
-    entry.parent.children.splice(entry.parent.children.indexOf(entry.node), 1)
-    target.node.children.push(entry.node)
-    collapsed.value.delete(parentId)
+    for (const [parentId, children] of move.changes) index.get(parentId).node.children = children
+    collapsed.value.delete(move.parent.id)
     selectOne(id)
-  }, '节点已移动')
-  nextTick(() => map.value?.focusNode(id))
+  }, move.sameParent ? '节点顺序已调整' : '节点已移动')
 }
 function openStatus(id, bounds) { positionMenu([id], bounds) }
 function openBatch(event) { positionMenu(selectedCases.value, event.currentTarget.getBoundingClientRect()) }

@@ -87,10 +87,17 @@ kbd { background: #f6f3fa; color: #696379; border: 1px solid #e8e2ee; border-rad
 .canvas-pane { min-width: 0; min-height: 0; position: relative; isolation: isolate; }
 .map-surface { position: absolute; inset: 0; overflow: hidden; cursor: default; touch-action: none; background-color: var(--canvas); background-image: radial-gradient(circle, #dfd9e8 1px, transparent 1.15px); background-size: 20px 20px; }
 .map-surface.panning, .map-surface.panning * { cursor: grabbing !important; }
+.map-surface.dragging-node, .map-surface.dragging-node * { cursor: grabbing !important; }
 .map-surface.hand-mode, .map-surface.hand-mode .map-node { cursor: grab; }
 .connections { width: 100%; height: 100%; display: block; position: absolute; inset: 0; pointer-events: none; }
 .map-world { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
 .map-slot { position: absolute; }
+.drag-source .map-node { opacity: .42; }
+.drag-ghost { position: absolute; top: 0; left: 0; z-index: 6; pointer-events: none; transform-origin: top left; opacity: .82; }
+.drag-ghost .map-node { width: 100%; box-shadow: 0 6px 16px #30264632; }
+.drop-preview { position: absolute; display: grid; align-content: center; padding: 4px 7px; pointer-events: none; border: 2px dashed #7754c0; border-radius: 8px; background: #f1e9fbe8; color: #52378c; }
+.drop-preview strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.drop-parent .map-node { outline: 2px solid #a186db; outline-offset: 2px; }
 .iris { --branch-color: #7754c0; --branch-fill: #eee6fb; --branch-line: #decdf3; --branch-text: #52378c; }
 .ocean { --branch-color: #3e8cac; --branch-fill: #e5f3fa; --branch-line: #c7e5f1; --branch-text: #24596e; }
 .peach { --branch-color: #bc7750; --branch-fill: #fff0e6; --branch-line: #f2d7c7; --branch-text: #784e36; }
@@ -102,7 +109,7 @@ kbd { background: #f6f3fa; color: #696379; border: 1px solid #e8e2ee; border-rad
 .node-icon-glyph { display: inline-grid; place-items: center; width: 17px; flex: 0 0 17px; color: var(--ink); font-size: 15px; font-weight: 750; line-height: 1; white-space: nowrap; }
 .map-node:hover { border-color: var(--node-status-border, var(--branch-color)); }
 .map-node.selected { border-color: var(--node-status-border, #9271d6); background: #fcfaff; box-shadow: 0 0 0 2px #e3d6fc, 0 2px 7px #5939a220; }
-.map-node.current, .map-node.drop-target { border-color: var(--node-status-border, #835ccb); box-shadow: 0 0 0 3px #dcccfa; }
+.map-node.current { border-color: var(--node-status-border, #835ccb); box-shadow: 0 0 0 3px #dcccfa; }
 .map-node:is(.passed, .failed, .blocked, .skipped) {
   border-width: 3px;
   /* Offset the thicker border so changing status does not shift the layout. */
