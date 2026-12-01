@@ -34,7 +34,9 @@
             <thead><tr><th scope="col">名称</th><th v-if="mode === 'plan'" class="source-column" scope="col">来源用例库</th><th scope="col">{{ mode === 'plan' ? '执行进度' : '用例数' }}</th><th class="updated-column" scope="col">最近更新</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="row in visibleRows" :key="row.id">
-                <td><a class="manager-document" :href="`${moduleHref}/${encodeURIComponent(row.id)}`"><span class="document-icon" aria-hidden="true">{{ mode === 'plan' ? '✓' : '▤' }}</span><span>{{ row.name }}</span></a></td>
+                <td><a class="manager-document" :href="`${moduleHref}/${encodeURIComponent(row.id)}`"><span class="document-icon" aria-hidden="true">{{ mode === 'plan' ? '✓' : '▤' }}</span><span>{{ row.name }}</span></a>
+                  <button v-if="row.notice" type="button" class="quiet-button sync-notice" @click="$emit('pull', row.id)">{{ row.notice }} · 查看</button>
+                </td>
                 <td v-if="mode === 'plan'" class="source-column">{{ row.source }}</td>
                 <td v-if="mode === 'plan'" class="manager-progress">
                   <span><strong>{{ row.executed }}/{{ row.count }}</strong><span>{{ percent(row.executed, row.count) }}%</span></span>
@@ -66,9 +68,10 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { countStatuses } from './model.js'
+import { sourceNotice } from './planSync.js'
 
 const props = defineProps({ mode: String, documents: Array, libraries: Array })
-defineEmits(['import', 'create', 'plan', 'rename', 'export', 'delete'])
+defineEmits(['import', 'create', 'plan', 'rename', 'export', 'delete', 'pull'])
 const query = ref('')
 const sortBy = ref('recent')
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
@@ -78,7 +81,7 @@ const label = computed(() => props.mode === 'plan' ? '测试计划' : '用例库
 const moduleHref = computed(() => props.mode === 'plan' ? '#/plans' : '#/libraries')
 const searchActive = computed(() => !!query.value.trim())
 const rows = computed(() => {
-  const sources = new Map(props.libraries.map((item) => [item.id, item.name]))
+  const sources = new Map(props.libraries.map((item) => [item.id, item]))
   return props.documents.map((doc) => {
     const count = countStatuses(doc)
     return {
@@ -87,7 +90,8 @@ const rows = computed(() => {
       count: count.total,
       executed: count.total - count.unexecuted,
       updatedAt: Number(doc.updatedAt) || 0,
-      source: doc.sourceId ? sources.get(doc.sourceId) || '用例库已删除' : '—',
+      source: doc.sourceId ? sources.get(doc.sourceId)?.name || '用例库已删除' : '—',
+      notice: sourceNotice(doc, sources.get(doc.sourceId)),
     }
   })
 })

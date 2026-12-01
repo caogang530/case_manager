@@ -394,3 +394,13 @@ kbd { background: #f6f3fa; color: #696379; border: 1px solid #e8e2ee; border-rad
   .manager-panel-header .search-box { flex: 0 1 100px; }
   .editor-breadcrumb { gap: 3px; font-size: 11px; }
 }
+
+.sync-notice { color: #82510b; background: #fff3db; border-color: #efd19e; }
+.manager-table .sync-notice { margin-top: 4px; font-size: 11px; }
+.sync-details p + p { margin-top: 9px; }
+.sync-details p { overflow-wrap: anywhere; }
+.sync-warning { padding: 7px 9px; color: #82510b; background: #fff3db; border-radius: 6px; }
+@media (max-width: 620px) {
+  .topbar:has(.sync-notice) { flex-wrap: wrap; padding-block: 5px; }
+  .head-actions:has(.sync-notice) { flex-wrap: wrap; }
+}

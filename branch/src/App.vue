@@ -22,12 +22,18 @@
       <div class="head-actions">
         <span class="save-state" :class="saveState" role="status"><i></i>{{ saveState === 'saving' ? '保存中' : saveState === 'error' ? '保存失败' : '已保存在本机' }}</span>
         <button v-if="saveState === 'error'" class="quiet-button" type="button" @click="persist">重试</button>
+        <button v-if="activeSourceNotice" class="button sync-notice" type="button" @click="showDialog('pull')">{{ activeSourceNotice }} · 查看</button>
         <button class="button secondary import-button" type="button" aria-label="导入 XMind" @click="importInput?.click()"><span aria-hidden="true">↑</span> <span class="action-text">导入</span></button>
         <button v-if="doc" class="button primary export-button" type="button" aria-label="导出 XMind" @click="exportDocument()"><span aria-hidden="true">↓</span> <span class="action-text">导出 XMind</span></button>
         <div v-if="doc" class="more-anchor" data-popup-anchor>
           <button class="icon-button more-button" type="button" aria-label="文档操作" :aria-expanded="popup === 'more'" @click="togglePopup('more')">···</button>
           <div v-if="popup === 'more'" class="popup more-menu">
             <button v-if="!isPlan" type="button" @click="showDialog('plan')">从用例库创建测试计划</button>
+            <template v-if="isPlan && doc.sourceId">
+              <button type="button" :disabled="!activeLibrary" @click="showDialog('push')">同步到关联用例库</button>
+              <button type="button" :disabled="!activeLibrary" @click="showDialog('pull')">从关联用例库同步</button>
+              <div v-if="!activeLibrary" class="menu-caption">来源用例库已删除</div>
+            </template>
             <button type="button" @click="showDialog('rename')">重命名文档</button>
             <button type="button" @click="showDialog('help')">键盘快捷键</button>
             <button type="button" class="danger-text" @click="showDialog('delete')">删除此文档</button>
@@ -88,7 +94,7 @@
     </div>
     <DocumentManager v-if="ready && !inEditor" :key="route.mode" :mode="route.mode" :documents="route.mode === 'plan' ? plans : libraries" :libraries="libraries"
       @import="importInput?.click()" @create="showDialog(route.mode === 'plan' ? 'plan' : 'create')" @plan="showDialog('plan', $event)"
-      @rename="showDialog('rename', $event)" @delete="showDialog('delete', $event)" @export="exportDocument($event)">
+      @rename="showDialog('rename', $event)" @delete="showDialog('delete', $event)" @export="exportDocument($event)" @pull="showDialog('pull', $event)">
       <template #navigation>
         <button class="icon-button sidebar-toggle" type="button" aria-controls="branch-sidebar" :aria-expanded="sidebarOpen"
           :aria-label="sidebarLabel" :title="sidebarLabel" @click="toggleSidebar"><span aria-hidden="true"></span></button>
@@ -115,6 +121,14 @@
         </form>
         <div v-else-if="['delete', 'delete-nodes'].includes(dialogMode)" class="dialog-content"><p>{{ dialogMode === 'delete' ? `删除「${dialogDocument?.name}」？` : `删除所选 ${removalIds.length} 个节点及其子节点？` }}</p>
           <footer><button type="button" class="button secondary" @click="dialog?.close()">取消</button><button type="button" class="button destructive" @click="confirmDelete">删除</button></footer></div>
+        <div v-else-if="syncPreview" class="dialog-content sync-details">
+          <p><strong>{{ syncPreview.from.name }}</strong> → <strong>{{ syncPreview.to.name }}</strong></p>
+          <p v-if="syncPreview.diff.count">确认后将以来源导图覆盖目标导图，新增 {{ syncPreview.diff.added }} 个节点、更新 {{ syncPreview.diff.updated }} 个、移除 {{ syncPreview.diff.removed }} 个。</p>
+          <p v-else>两边的导图内容一致。</p>
+          <p v-if="syncPreview.conflict" class="sync-warning">目标端也有独立改动。继续同步会覆盖这些改动。</p>
+          <p>已有用例保留各自的执行结果。新增用例默认为待执行。</p>
+          <footer><button type="button" class="button secondary" @click="dialog?.close()">取消</button><button type="button" class="button primary" @click="confirmSync">{{ syncPreview.diff.count ? '确认同步' : '标记为已同步' }}</button></footer>
+        </div>
         <dl v-else-if="dialogMode === 'help'" class="hotkeys"><div v-for="[label, keys] in shortcuts" :key="label"><dt>{{ label }}</dt><dd><kbd>{{ keys }}</kbd></dd></div></dl>
         <div v-else-if="dialogMode === 'image'" class="image-preview"><img :src="previewSrc" alt="节点附件"></div>
       </dialog>
@@ -131,6 +145,7 @@ import DocumentManager from './DocumentManager.vue'
 import { casesIn, clone, countStatuses, demoWorkspace, duplicateTree, indexTree, makeNode, newId, projectTree, resolveNodeMove, statuses } from './model.js'
 import { mapInsertionPreview, mapLayout } from './layout.js'
 import { readWorkspace, saveWorkspace } from './persistence.js'
+import { compareTrees, initializeLinks, linkSnapshot, sourceNotice, syncTree } from './planSync.js'
 
 const workspace = ref(demoWorkspace())
 const ready = ref(false)
@@ -149,6 +164,8 @@ const isPlan = computed(() => activeModule.value === 'plan')
 const moduleLabel = computed(() => isPlan.value ? '测试计划' : '用例库')
 const moduleDocuments = computed(() => isPlan.value ? plans.value : libraries.value)
 const doc = computed(() => moduleDocuments.value.find(({ id }) => id === workspace.value.activeId) || moduleDocuments.value[0])
+const activeLibrary = computed(() => libraries.value.find(library => library.id === doc.value?.sourceId))
+const activeSourceNotice = computed(() => activeLibrary.value ? sourceNotice(doc.value, activeLibrary.value) : '')
 const inEditor = computed(() => ready.value && !!route.value.id && route.value.id === doc.value?.id)
 const counts = computed(() => countStatuses(doc.value))
 const treeIndex = computed(() => indexTree(doc.value?.root))
@@ -173,6 +190,16 @@ const dialog = ref(null)
 const dialogMode = ref('')
 const dialogDocumentId = ref(null)
 const dialogDocument = computed(() => workspace.value.docs.find(({ id }) => id === dialogDocumentId.value))
+const syncPreview = computed(() => {
+  const direction = dialogMode.value
+  if (direction !== 'push' && direction !== 'pull') return null
+  const plan = dialogDocument.value
+  const library = libraries.value.find(item => item.id === plan?.sourceId)
+  if (plan?.mode !== 'plan' || !library) return null
+  const [from, to] = direction === 'push' ? [plan, library] : [library, plan]
+  const diff = compareTrees(from.root, to.root)
+  return { plan, library, from, to, diff, conflict: diff.count > 0 && to.treeVersion !== plan.sourceVersion }
+})
 const dialogName = ref('')
 const planSourceId = ref('')
 const removalIds = ref([])
@@ -184,6 +211,10 @@ let anchor = 'demo-case-2'
 let noticeTimer
 let writeQueue = Promise.resolve()
 let writeVersion = 0
+let savedBase = null
+let channel
+let pendingExternal = false
+let pendingSyncGuard = new Set()
 let importing = false
 let filterNavigation = 0
 
@@ -234,7 +265,7 @@ const effectiveCollapsed = computed(() => filtering.value ? new Set() : collapse
 const layout = computed(() => doc.value
   ? mapLayout(projectTree(doc.value.root, filtering.value ? new Set(matches.value) : null), effectiveCollapsed.value, nodeSizes)
   : null)
-const dialogTitle = computed(() => ({ create: '新建用例库', plan: '新建测试计划', rename: '重命名文档', delete: '删除文档', 'delete-nodes': '删除节点', help: '键盘快捷键', image: '节点附件' })[dialogMode.value])
+const dialogTitle = computed(() => ({ create: '新建用例库', plan: '新建测试计划', rename: '重命名文档', delete: '删除文档', 'delete-nodes': '删除节点', help: '键盘快捷键', image: '节点附件', push: '同步到关联用例库', pull: '同步到测试计划' })[dialogMode.value])
 const shortcuts = [
   ['添加子节点 / 同级节点', 'Tab / Enter'], ['编辑名称', 'F2 / 双击'], ['多选 / 范围选择', '⌘ Ctrl / Shift + 点击'],
   ['框选用例', 'Shift + 拖空白'], ['搜索节点', '/'], ['上一个 / 下一个匹配', 'Shift + Enter / Enter'],
@@ -276,14 +307,55 @@ function notify(message, undoable = false) {
   clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => { notice.value = '' }, undoable ? 6000 : 3200)
 }
+function acceptExternal(saved) {
+  savedBase = clone(saved)
+  workspace.value.docs = saved.docs
+  workspace.value.storageRevision = saved.storageRevision
+  // Undo checkpoints contain the whole workspace and predate this external edit.
+  past.value = []
+  future.value = []
+  if (route.value.id && !saved.docs.some(item => item.id === route.value.id)) goToModule(route.value.mode, null, true)
+}
+async function refreshExternal() {
+  if (!ready.value || !pendingExternal || saveState.value !== 'ready' || editing.value || dialogMode.value || document.activeElement?.matches('.inspector textarea')) return
+  const version = writeVersion
+  pendingExternal = false
+  try {
+    const saved = await readWorkspace()
+    if (version !== writeVersion || dialogMode.value || editing.value || document.activeElement?.matches('.inspector textarea')) {
+      pendingExternal = true
+      return
+    }
+    if (saved && (saved.storageRevision || 0) > (savedBase?.storageRevision || 0)) acceptExternal(saved)
+  } catch { pendingExternal = true }
+}
+function receiveExternal() { pendingExternal = true; void refreshExternal() }
+function afterFieldBlur() { nextTick(refreshExternal) }
+watch([editing, dialogMode], refreshExternal, { flush: 'post' })
+
 function persist() {
   const version = ++writeVersion
   const snapshot = clone(workspace.value)
   saveState.value = 'saving'
-  writeQueue = writeQueue.catch(() => {}).then(() => saveWorkspace(snapshot)).then(() => {
-    if (version === writeVersion) saveState.value = 'ready'
-  }).catch(() => {
-    if (version === writeVersion) saveState.value = 'error'
+  writeQueue = writeQueue.then(async () => {
+    const revision = savedBase?.storageRevision || 0
+    const result = await saveWorkspace(snapshot, savedBase, revision, pendingSyncGuard)
+    if (result.rebased && version === writeVersion) acceptExternal(result.workspace)
+    else {
+      // When another local save is queued it still reflects the pre-merge view.
+      savedBase = snapshot
+      savedBase.storageRevision = result.rebased ? revision : result.workspace.storageRevision
+    }
+    channel?.postMessage(result.workspace.storageRevision)
+    if (version === writeVersion) {
+      pendingSyncGuard.clear()
+      saveState.value = 'ready'
+      void refreshExternal()
+    }
+    return true
+  }).catch(error => {
+    if (version === writeVersion) { saveState.value = 'error'; notify(error.message || '保存失败，请重试') }
+    return false
   })
   return writeQueue
 }
@@ -293,8 +365,24 @@ function edit(update, message) {
   future.value = []
   update()
   if (inEditor.value && doc.value) doc.value.updatedAt = Date.now()
-  void persist()
+  const saved = persist()
   if (message) notify(message, true)
+  return saved
+}
+function editTree(update, message) {
+  edit(() => {
+    update()
+    doc.value.treeVersion = newId()
+  }, message)
+}
+async function confirmSync() {
+  const preview = syncPreview.value
+  if (!preview) return
+  pendingSyncGuard.add(preview.plan.id)
+  pendingSyncGuard.add(preview.library.id)
+  const saved = edit(() => syncTree(preview.plan, preview.library, dialogMode.value))
+  dialog.value?.close()
+  if (await saved) notify('同步完成', true)
 }
 function restore(from, to, message) {
   if (!from.value.length) return
@@ -427,7 +515,7 @@ function endEdit(id, returnFocus) {
 }
 function renameNode(id, title) {
   const entry = treeIndex.value.get(id)
-  if (entry && entry.node.title !== title) edit(() => { entry.node.title = title })
+  if (entry && entry.node.title !== title) editTree(() => { entry.node.title = title })
 }
 function defaultKind(parent) { return parent === doc.value.root ? 'module' : 'case' }
 function addNode(direction) {
@@ -438,7 +526,7 @@ function addNode(direction) {
   const parent = sibling ? entry.parent : active
   const kind = sibling ? active.kind : defaultKind(parent)
   const child = makeNode(kind === 'module' ? '新模块' : '新用例', kind)
-  edit(() => {
+  editTree(() => {
     const index = sibling ? parent.children.indexOf(active) + 1 : parent.children.length
     parent.children.splice(index, 0, child)
     collapsed.value.delete(parent.id)
@@ -460,7 +548,7 @@ function moveNode(id, targetId, placement) {
   const index = treeIndex.value
   const move = resolveNodeMove(index, id, targetId, placement)
   if (!move) return
-  edit(() => {
+  editTree(() => {
     for (const [parentId, children] of move.changes) index.get(parentId).node.children = children
     collapsed.value.delete(move.parent.id)
     selectOne(id)
@@ -493,7 +581,7 @@ function setStatus(ids, key) {
 }
 function updateProperty(key, value) {
   const node = activeNode.value
-  if (node && node[key] !== value) edit(() => { node[key] = value })
+  if (node && node[key] !== value) editTree(() => { node[key] = value })
 }
 async function attachImage(id, file) {
   if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || file.size > 5 * 1024 * 1024) { notify('请选择 5 MB 以内的 PNG、JPG、WebP 或 GIF'); return }
@@ -502,7 +590,7 @@ async function attachImage(id, file) {
   reader.onload = () => {
     if (source !== doc.value.id) return
     const node = treeIndex.value.get(id)?.node
-    if (node) edit(() => { node.image = reader.result }, '图片已添加')
+    if (node) editTree(() => { node.image = reader.result }, '图片已添加')
   }
   reader.onerror = () => notify('图片读取失败')
   reader.readAsDataURL(file)
@@ -535,8 +623,8 @@ function saveDialog() {
     const source = libraries.value.find((item) => item.id === planSourceId.value)
     if (mode === 'plan' && !source) return
     const created = { id: newId(), name, root: mode === 'plan' ? clone(source.root) : makeNode(name, 'module'), mode: mode === 'plan' ? 'plan' : 'library', results: {}, updatedAt: Date.now() }
-    if (mode === 'plan') created.sourceId = source.id
     edit(() => {
+      if (mode === 'plan') linkSnapshot(created, source)
       resetView()
       workspace.value.docs.unshift(created)
       activateDocument(created.mode, created.id)
@@ -549,7 +637,7 @@ function saveDialog() {
 function deleteNodes(ids) {
   const roots = new Set(ids.filter((id) => treeIndex.value.get(id)?.parent))
   if (!roots.size) return
-  edit(() => {
+  editTree(() => {
     function prune(node) {
       node.children = node.children.filter((child) => {
         if (!roots.has(child.id)) { prune(child); return true }
@@ -685,7 +773,7 @@ function handlePaste(event) {
   event.preventDefault()
   const parent = activeNode.value || doc.value.root
   const child = duplicateTree(clipboard)
-  edit(() => { parent.children.push(child); collapsed.value.delete(parent.id); selectOne(child.id) }, '已粘贴子树')
+  editTree(() => { parent.children.push(child); collapsed.value.delete(parent.id); selectOne(child.id) }, '已粘贴子树')
   nextTick(() => map.value?.focusNode(child.id))
 }
 function closePopupOnOutside(event) {
@@ -695,6 +783,12 @@ function closePopupOnOutside(event) {
   }
 }
 onMounted(async () => {
+  if ('BroadcastChannel' in window) {
+    channel = new BroadcastChannel('branch-workspace-updates')
+    channel.onmessage = receiveExternal
+  }
+  window.addEventListener('focus', receiveExternal)
+  document.addEventListener('focusout', afterFieldBlur)
   window.addEventListener('keydown', handleKeys)
   window.addEventListener('paste', handlePaste)
   window.addEventListener('pointerdown', closePopupOnOutside)
@@ -702,13 +796,18 @@ onMounted(async () => {
   try {
     const saved = await readWorkspace()
     if (!writeVersion && Array.isArray(saved?.docs)) {
+      savedBase = clone(saved)
       workspace.value = saved
       if (doc.value?.id !== 'demo-plan') clearSelection()
     }
+    if (initializeLinks(workspace.value.docs)) await persist()
   } catch { saveState.value = 'error' }
-  finally { ready.value = true; syncRoute() }
+  finally { ready.value = true; syncRoute(); void refreshExternal() }
 })
 onBeforeUnmount(() => {
+  channel?.close()
+  window.removeEventListener('focus', receiveExternal)
+  document.removeEventListener('focusout', afterFieldBlur)
   clearTimeout(noticeTimer)
   window.removeEventListener('keydown', handleKeys)
   window.removeEventListener('paste', handlePaste)
